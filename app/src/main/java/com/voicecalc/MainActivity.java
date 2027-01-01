@@ -45,39 +45,55 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onReady() {
-                        modelReady = true;
-                        status.setText("تشخیص گفتار فارسی آماده است");
+                        runOnUiThread(() -> {
+                            modelReady = true;
+                            status.setText("تشخیص گفتار فارسی آماده است");
+                        });
+                    }
+
+                    @Override
+                    public void onPartialText(String text) {
+                        runOnUiThread(() -> {
+                            if (listening) {
+                                status.setText("در حال شنیدن: " + text);
+                            }
+                        });
                     }
 
                     @Override
                     public void onText(String text) {
 
-                        if (!listening) return;
+                        runOnUiThread(() -> {
 
-                        listening = false;
-                        vosk.stopListening();
+                            if (!listening) return;
 
-                        try {
-                            expr = normalize(text);
+                            listening = false;
+                            vosk.stopListening();
 
-                            status.setText("شنیده شد: " + text);
+                            try {
+                                expr = normalize(text);
 
-                            fresh = false;
-                            refresh();
+                                status.setText("شنیده شد: " + text);
 
-                            calculate();
+                                fresh = false;
+                                refresh();
 
-                        } catch (Exception e) {
-                            status.setText(
-                                    "عبارت شنیده‌شده قابل محاسبه نیست"
-                            );
-                        }
+                                calculate();
+
+                            } catch (Exception e) {
+                                status.setText(
+                                        "عبارت شنیده‌شده قابل محاسبه نیست"
+                                );
+                            }
+                        });
                     }
 
                     @Override
                     public void onError(String message) {
-                        listening = false;
-                        status.setText(message);
+                        runOnUiThread(() -> {
+                            listening = false;
+                            status.setText(message);
+                        });
                     }
                 }
         );
