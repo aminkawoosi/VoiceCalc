@@ -48,7 +48,6 @@ class TinyAvaEngine private constructor(private val appContext: Context) {
     private var g2pEncoder: OrtSession? = null
     private var g2pDecoder: OrtSession? = null
     private var ttsSession: OrtSession? = null
-    private var enPhonemizer: EnglishPhonemizer? = null
 
     // LRU RAM cache for short TalkBack UI phrases (< 45 chars): instant <5ms playback
     private val phraseCache = LruCache<String, FloatArray>(256)
@@ -57,7 +56,7 @@ class TinyAvaEngine private constructor(private val appContext: Context) {
     var isLoaded: Boolean = false
         private set
 
-    fun ensureLoaded() {
+    fun ensureLoaded(enPhonemizer = EnglishPhonemizer.loadFromAssets(appContext)) {
         if (isLoaded) return
         synchronized(lock) {
             if (isLoaded) return
@@ -253,70 +252,31 @@ class TinyAvaEngine private constructor(private val appContext: Context) {
                 withCustom = re.replace(withCustom, dst)
             }
         }
+    val audio = synthPersianSpan(
+    text = withCustom,
+    settings = settings,
+    persianVoice = activePersianVoice,
+    neuralSpeed = neuralSpeed,
+    pitchSt = pitchSt,
+    pitchRange = pitchRange,
+    isCancelled = isCancelled,
+)
 
-        val spans = if (settings.enableEnglishVoice) {
-            LanguageSpanSplitter.split(withCustom, defaultLang = defaultLang)
-        } else {
-            listOf(LanguageSpanSplitter.Span(LanguageSpanSplitter.Lang.FA, withCustom))
-        }
-        if (spans.isEmpty()) return FloatArray(0)
+if (audio.isEmpty() || isCancelled()) return FloatArray(0)
 
-        val audioParts = mutableListOf<FloatArray>()
-        val interSpanGap = FloatArray((SAMPLE_RATE * 0.055f).toInt())
+val stretched = if (abs(sonicFactor - 1.0f) >= 0.02f) {
+    SonicTimeStretch.changeSpeed(audio, SAMPLE_RATE, sonicFactor)
+} else {
+    audio
+}
 
-        for ((idx, span) in spans.withIndex()) {
-            if (isCancelled()) return FloatArray(0)
-            val part = when (span.lang) {
-                LanguageSpanSplitter.Lang.FA -> synthPersianSpan(
-                    text = span.text,
-                    settings = settings,
-                    persianVoice = activePersianVoice,
-                    neuralSpeed = neuralSpeed,
-                    pitchSt = pitchSt,
-                    pitchRange = pitchRange,
-                    isCancelled = isCancelled,
-                )
-                LanguageSpanSplitter.Lang.EN -> synthEnglishSpan(
-                    text = span.text,
-                    neuralSpeed = neuralSpeed,
-                    pitchSt = pitchSt,
-                    pitchRange = pitchRange,
-                    isCancelled = isCancelled,
-                )
-            }
-            if (isCancelled()) return FloatArray(0)
-            if (part.isNotEmpty()) {
-                audioParts.add(part)
-                if (idx < spans.lastIndex) audioParts.add(interSpanGap)
-            }
-        }
+val clean = limitPeak(stretched)
 
-        if (audioParts.isEmpty()) return FloatArray(0)
-        val joined = if (audioParts.size == 1) {
-            audioParts[0]
-        } else {
-            val total = audioParts.sumOf { it.size }
-            FloatArray(total).also { dst ->
-                var off = 0
-                for (p in audioParts) {
-                    p.copyInto(dst, off)
-                    off += p.size
-                }
-            }
-        }
+if (cacheKey != null && clean.isNotEmpty()) {
+    phraseCache.put(cacheKey, clean)
+}
 
-        val stretched = if (abs(sonicFactor - 1.0f) >= 0.02f) {
-            SonicTimeStretch.changeSpeed(joined, SAMPLE_RATE, sonicFactor)
-        } else {
-            joined
-        }
-        val clean = limitPeak(stretched)
-        if (cacheKey != null && clean.isNotEmpty()) {
-            phraseCache.put(cacheKey, clean)
-        }
-        return clean
-    }
-
+return clean
     private fun synthPersianSpan(
         text: String,
         settings: SettingsState,
@@ -329,7 +289,7 @@ class TinyAvaEngine private constructor(private val appContext: Context) {
         val normalized = PersianTextNormalizer.normalize(
             text = text,
             convertNumbers = settings.convertNumbers,
-            convertEnglishUi = !settings.enableEnglishVoice && settings.convertEnglishUi,
+            convertEnglishUi = settings.convertEnglishUi,
             customDictionary = emptyMap(), // already applied before span splitting
         )
         if (normalized.isBlank()) return FloatArray(0)
@@ -363,23 +323,6 @@ class TinyAvaEngine private constructor(private val appContext: Context) {
                 pitchSt * 0.058f,
                 pitchRange,
             )
-        }
-    }
-
-    private fun synthEnglishSpan(
-        text: String,
-        neuralSpeed: Float,
-        pitchSt: Float,
-        pitchRange: Float,
-        isCancelled: () -> Boolean,
-    ): FloatArray {
-        val phon = enPhonemizer ?: return FloatArray(0)
-        val tok = phon.phonemize(text) ?: return FloatArray(0)
-        if (tok.tokenIds.size > MAX_TOKENS || isCancelled()) return FloatArray(0)
-        return synchronized(lock) {
-            if (isCancelled()) return FloatArray(0)
-            // voice = 3L (Maya — American English female inside unified tiny-ava-v2.onnx)
-            runTtsOnnx(ttsSession!!, tok.tokenIds, tok.stressIds, 3L, neuralSpeed, pitchSt * 0.058f, pitchRange)
         }
     }
 
