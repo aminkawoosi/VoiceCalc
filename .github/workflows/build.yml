@@ -42,6 +42,13 @@ jobs:
           echo "977cb5faa538f3a835ccfd35f5f6d8284b5c450b89c700b9bd4736b66536ad46  vosk.zip" | sha256sum -c -
 
           unzip -q vosk.zip -d app/src/main/assets/
+          
+      - name: Add Vosk model UUID
+        run: |
+          MODEL_DIR="app/src/main/assets/vosk-model-small-fa-0.42"
+          test -d "$MODEL_DIR"
+          printf 'vosk-fa-small-0.42\n' > "$MODEL_DIR/uuid"
+          
 
       - name: Download tiny-ava ONNX model
         run: |
