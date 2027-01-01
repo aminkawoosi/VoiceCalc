@@ -17,6 +17,7 @@ class VoskSpeechRecognizer(
 
     interface Listener {
         fun onReady()
+        fun onPartialText(text: String)
         fun onText(text: String)
         fun onError(message: String)
     }
@@ -52,7 +53,7 @@ class VoskSpeechRecognizer(
         val loadedModel = model
 
         if (loadedModel == null) {
-            listener.onError("مدل تشخیص گفتار هنوز آماده نیست.")
+            listener.onError("مدل گفتار هنوز آماده نیست.")
             return
         }
 
@@ -68,6 +69,7 @@ class VoskSpeechRecognizer(
             service.startListening(object : RecognitionListener {
 
                 override fun onPartialResult(hypothesis: String) {
+                    sendPartialText(hypothesis)
                 }
 
                 override fun onResult(hypothesis: String) {
@@ -95,9 +97,21 @@ class VoskSpeechRecognizer(
         }
     }
 
+    private fun sendPartialText(hypothesis: String) {
+        try {
+            val text = JSONObject(hypothesis).optString("partial")
+
+            if (text.isNotBlank()) {
+                listener.onPartialText(text)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun sendText(hypothesis: String) {
         try {
             val text = JSONObject(hypothesis).optString("text")
+
             if (text.isNotBlank()) {
                 listener.onText(text)
             }
