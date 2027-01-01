@@ -29,6 +29,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Prepare model folders
+        run: |
+          mkdir -p app/src/main/assets/models
+
+      - name: Download Vosk Persian model
+        run: |
+          curl -fL --retry 3 \
+            https://alphacephei.com/vosk/models/vosk-model-small-fa-0.42.zip \
+            -o vosk.zip
+          echo "977cb5faa538f3a835ccfd35f5f6d8284b5c450b89c700b9bd4736b66536ad46  vosk.zip" | sha256sum -c -
+          unzip -q vosk.zip -d app/src/main/assets/
+
+      - name: Download tiny-ava ONNX model
+        run: |
+          curl -fL --retry 3 \
+            https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-v2.onnx \
+            -o app/src/main/assets/models/tiny-ava-v2.onnx
+          echo "ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2  app/src/main/assets/models/tiny-ava-v2.onnx" | sha256sum -c -
+
       - name: Build APK
         run: gradle :app:assembleDebug
 
