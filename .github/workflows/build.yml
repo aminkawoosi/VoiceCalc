@@ -48,11 +48,16 @@ jobs:
             -o app/src/main/assets/models/tiny-ava-v2.onnx
           echo "ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2  app/src/main/assets/models/tiny-ava-v2.onnx" | sha256sum -c -
 
+      
       - name: Download G2P models
         run: |
           curl -fL --retry 3 \
-            https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/g2p_encoder.onnx \
+            https://raw.githubusercontent.com/mallahyari/tiny-ava/main/demo/assets/g2p/g2p_encoder.onnx \
             -o app/src/main/assets/models/g2p_encoder.onnx
+
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/mallahyari/tiny-ava/main/demo/assets/g2p/g2p_decoder.onnx \
+            -o app/src/main/assets/models/g2p_decoder.onnx
 
           curl -fL --retry 3 \
             https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/g2p_decoder.onnx \
