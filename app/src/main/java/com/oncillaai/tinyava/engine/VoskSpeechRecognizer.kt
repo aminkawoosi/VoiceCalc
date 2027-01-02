@@ -28,6 +28,9 @@ class VoskSpeechRecognizer(
     private var recognizer: Recognizer? = null
     private var speechService: SpeechService? = null
 
+    @Volatile
+    private var lastDeliveredText = ""
+
     fun initialize() {
         StorageService.unpack(
             appContext,
@@ -49,6 +52,7 @@ class VoskSpeechRecognizer(
         )
     }
 
+    @Synchronized
     fun startListening() {
         val loadedModel = model
 
@@ -59,6 +63,8 @@ class VoskSpeechRecognizer(
 
         try {
             stopListening()
+
+            lastDeliveredText = ""
 
             val newRecognizer = Recognizer(loadedModel, 16000.0f)
             recognizer = newRecognizer
@@ -77,7 +83,7 @@ class VoskSpeechRecognizer(
                 }
 
                 override fun onFinalResult(hypothesis: String) {
-                    sendText(hypothesis)
+                    sendFinalText(hypothesis)
                 }
 
                 override fun onError(exception: Exception) {
@@ -110,15 +116,29 @@ class VoskSpeechRecognizer(
 
     private fun sendText(hypothesis: String) {
         try {
-            val text = JSONObject(hypothesis).optString("text")
+            val text = JSONObject(hypothesis).optString("text").trim()
 
             if (text.isNotBlank()) {
+                lastDeliveredText = text
                 listener.onText(text)
             }
         } catch (_: Exception) {
         }
     }
 
+    private fun sendFinalText(hypothesis: String) {
+        try {
+            val text = JSONObject(hypothesis).optString("text").trim()
+
+            if (text.isNotBlank() && text != lastDeliveredText) {
+                lastDeliveredText = text
+                listener.onText(text)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized
     fun stopListening() {
         try {
             speechService?.stop()
