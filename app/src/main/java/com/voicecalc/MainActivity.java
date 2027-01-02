@@ -23,6 +23,8 @@ public class MainActivity extends Activity {
     private static final int MIC_PERMISSION = 1001;
 
     TextView display, status;
+    Button sound, mic;
+
     String expr = "";
     boolean fresh = false;
 
@@ -30,7 +32,7 @@ public class MainActivity extends Activity {
     boolean modelReady = false;
     boolean listening = false;
 
-    Button sound;
+    StringBuilder spokenBuffer = new StringBuilder();
 
     TinyAvaSpeaker speaker;
     VoskSpeechRecognizer vosk;
@@ -54,9 +56,19 @@ public class MainActivity extends Activity {
                     @Override
                     public void onPartialText(String text) {
                         runOnUiThread(() -> {
-                            if (listening) {
-                                status.setText("در حال شنیدن: " + text);
-                            }
+
+                            if (!listening) return;
+
+                            String preview = spokenBuffer.toString()
+                                    + " " + text;
+
+                            display.setText(
+                                    preview.trim().isEmpty()
+                                            ? "..."
+                                            : preview.trim()
+                            );
+
+                            status.setText("در حال شنیدن: " + text);
                         });
                     }
 
@@ -65,33 +77,45 @@ public class MainActivity extends Activity {
 
                         runOnUiThread(() -> {
 
-                            if (!listening) return;
+                            if (!listening || text == null) return;
 
-                            listening = false;
-                            vosk.stopListening();
+                            String clean = text.trim();
 
-                            try {
-                                expr = normalize(text);
+                            if (clean.isEmpty()) return;
 
-                                status.setText("شنیده شد: " + text);
+                            if (spokenBuffer.length() > 0) {
+                                spokenBuffer.append(" ");
+                            }
 
-                                fresh = false;
-                                refresh();
+                            spokenBuffer.append(clean);
 
-                                calculate();
+                            String current = spokenBuffer.toString();
 
-                            } catch (Exception e) {
-                                status.setText(
-                                        "عبارت شنیده‌شده قابل محاسبه نیست"
+                            display.setText(current);
+                            status.setText("دریافت شد: " + clean);
+
+                            if (hasCalculateCommand(current)) {
+
+                                spokenBuffer = new StringBuilder(
+                                        removeCalculateCommand(current)
                                 );
+
+                                finishListeningAndCalculate();
                             }
                         });
                     }
 
                     @Override
                     public void onError(String message) {
+
                         runOnUiThread(() -> {
+
                             listening = false;
+
+                            if (mic != null) {
+                                mic.setText("🎙 محاسبه با صدا");
+                            }
+
                             status.setText(message);
                         });
                     }
@@ -101,6 +125,81 @@ public class MainActivity extends Activity {
         status.setText("در حال آماده‌سازی مدل گفتار فارسی...");
 
         vosk.initialize();
+    }
+
+    static boolean hasCalculateCommand(String s) {
+
+        if (s == null) return false;
+
+        String t = s.replace("‌", " ")
+                .replace("  ", " ")
+                .trim();
+
+        return t.contains("حساب کن")
+                || t.contains("حسابکن")
+                || t.contains("مساوی")
+                || t.contains("برابر");
+    }
+
+    static String removeCalculateCommand(String s) {
+
+        return s.replace("حساب کن", " ")
+                .replace("حسابکن", " ")
+                .replace("مساوی است", " ")
+                .replace("مساوی", " ")
+                .replace("برابر است", " ")
+                .replace("برابر", " ")
+                .trim();
+    }
+
+    void finishListeningAndCalculate() {
+
+        if (!listening) return;
+
+        listening = false;
+
+        if (vosk != null) {
+            vosk.stopListening();
+        }
+
+        if (mic != null) {
+            mic.setText("🎙 محاسبه با صدا");
+        }
+
+        expr = normalize(spokenBuffer.toString());
+
+        fresh = false;
+
+        refresh();
+
+        if (expr.isEmpty()) {
+            status.setText("عبارتی برای محاسبه دریافت نشد");
+            return;
+        }
+
+        calculate();
+    }
+
+    void stopListeningKeepExpression() {
+
+        if (!listening) return;
+
+        listening = false;
+
+        if (vosk != null) {
+            vosk.stopListening();
+        }
+
+        if (mic != null) {
+            mic.setText("🎙 محاسبه با صدا");
+        }
+
+        expr = normalize(spokenBuffer.toString());
+
+        fresh = false;
+
+        refresh();
+        status.setText("شنیدن متوقف شد");
     }
 
     static String numberWords(String n) {
@@ -126,8 +225,9 @@ public class MainActivity extends Activity {
                 "تریلیون","کوادریلیون"
         };
 
-        if (n.startsWith("-"))
+        if (n.startsWith("-")) {
             return "منفی " + numberWords(n.substring(1));
+        }
 
         String[] d = n.split("\\.", 2);
         String whole = d[0];
@@ -154,7 +254,9 @@ public class MainActivity extends Activity {
                     v %= 10;
                 }
 
-                if (v > 0) parts.add(a[v]);
+                if (v > 0) {
+                    parts.add(a[v]);
+                }
 
                 String g = String.join(" و ", parts);
 
@@ -177,10 +279,13 @@ public class MainActivity extends Activity {
                 : String.join(" و ", groups);
 
         if (d.length > 1) {
+
             out += " ممیز";
 
             for (char c : d[1].toCharArray()) {
-                out += " " + a[c - '0'];
+                if (c >= '0' && c <= '9') {
+                    out += " " + a[c - '0'];
+                }
             }
         }
 
@@ -191,9 +296,7 @@ public class MainActivity extends Activity {
 
         if (!speechEnabled || speaker == null) return;
 
-        speaker.speak(
-                "نتیجه: " + numberWords(number)
-        );
+        speaker.speak("نتیجه: " + numberWords(number));
     }
 
     @Override
@@ -307,11 +410,14 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         display = new TextView(this);
-        display.setTextSize(36);
+        display.setTextSize(30);
         display.setTextColor(-1);
         display.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         display.setPadding(dp(16), dp(8), dp(16), dp(8));
         display.setBackground(bg(0xff203d55, 18));
+
+        display.setSingleLine(false);
+        display.setMaxLines(5);
 
         LinearLayout.LayoutParams screen =
                 new LinearLayout.LayoutParams(-1, 0, 1.3f);
@@ -350,9 +456,16 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(-1, dp(38))
         );
 
-        Button mic = button("🎙  محاسبه با صدا", 0xff087f8c);
+        mic = button("🎙 محاسبه با صدا", 0xff087f8c);
 
-        mic.setOnClickListener(v -> listen());
+        mic.setOnClickListener(v -> {
+
+            if (listening) {
+                finishListeningAndCalculate();
+            } else {
+                listen();
+            }
+        });
 
         root.addView(
                 mic,
@@ -440,10 +553,21 @@ public class MainActivity extends Activity {
 
     void key(String k) {
 
+        if (listening) {
+
+            if (k.equals("=")) {
+                finishListeningAndCalculate();
+                return;
+            }
+
+            stopListeningKeepExpression();
+        }
+
         if (k.equals("C")) {
 
             expr = "";
             fresh = false;
+            spokenBuffer.setLength(0);
             status.setText("آماده");
 
         } else if (k.equals("⌫")) {
@@ -474,6 +598,10 @@ public class MainActivity extends Activity {
     void calculate() {
 
         try {
+
+            if (expr.trim().isEmpty()) {
+                throw new IllegalArgumentException();
+            }
 
             Parser p = new Parser(expr);
             BigDecimal n = p.parse();
@@ -520,7 +648,15 @@ public class MainActivity extends Activity {
 
         try {
 
+            spokenBuffer.setLength(0);
+            expr = "";
+            fresh = false;
+
+            refresh();
+
             listening = true;
+
+            mic.setText("⏹ پایان شنیدن و محاسبه");
 
             status.setText("گوش می‌دهم... صحبت کنید");
 
@@ -529,6 +665,8 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
 
             listening = false;
+            mic.setText("🎙 محاسبه با صدا");
+
             status.setText("خطا در شروع میکروفون: " + e.getMessage());
         }
     }
@@ -562,6 +700,8 @@ public class MainActivity extends Activity {
 
     static String normalize(String s) {
 
+        if (s == null) return "";
+
         s = s.toLowerCase(Locale.ROOT)
                 .replace('ي', 'ی')
                 .replace('ك', 'ک')
@@ -574,7 +714,15 @@ public class MainActivity extends Activity {
                     .replace((char) ('٠' + i), (char) ('0' + i));
         }
 
-        s = s.replace("ضرب در", " × ")
+        s = s.replace("حساب کن", " ")
+                .replace("حسابکن", " ")
+                .replace("مساوی است", " ")
+                .replace("مساوی", " ")
+                .replace("برابر است", " ")
+                .replace("برابر", " ")
+                .replace("چند می شود", " ")
+                .replace("چند میشود", " ")
+                .replace("ضرب در", " × ")
                 .replace("ضربدر", " × ")
                 .replace("ضرب", " × ")
                 .replace("تقسیم بر", " ÷ ")
@@ -588,33 +736,66 @@ public class MainActivity extends Activity {
                 .replace("منها", " − ")
                 .replace("تفریق", " − ")
                 .replace("به توان", " ^ ")
-                .replace("مساوی است", " ")
-                .replace("مساوی", " ")
-                .replace("چند می شود", " ")
-                .replace("چند میشود", " ")
                 .replace("*", " × ")
                 .replace("/", " ÷ ")
                 .replace("-", " − ")
                 .replace("=", " ");
 
         String[] words = {
-                "صفر", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه",
-                "ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده",
-                "هفده", "هجده", "نوزده", "بیست", "سی", "چهل", "پنجاه", "شصت",
-                "هفتاد", "هشتاد", "نود", "صد", "دویست", "سیصد", "چهارصد",
-                "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد", "هزار", "میلیون"
+                "صفر", "یک", "یه", "دو", "سه", "چهار", "پنج",
+                "شش", "هفت", "هشت", "نه", "ده", "یازده",
+                "دوازده", "سیزده", "چهارده", "پانزده",
+                "شانزده", "هفده", "هجده", "نوزده",
+                "بیست", "سی", "چهل", "پنجاه", "شصت",
+                "هفتاد", "هشتاد", "نود", "صد", "دویست",
+                "سیصد", "چهارصد", "پانصد", "ششصد",
+                "هفتصد", "هشتصد", "نهصد",
+                "هزار", "میلیون", "میلیارد", "تریلیون"
         };
 
-        int[] vals = {
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-                17, 18, 19, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300,
-                400, 500, 600, 700, 800, 900, 1000, 1000000
-        };
+        BigInteger[] vals = new BigInteger[words.length];
+
+        for (int i = 0; i < vals.length; i++) {
+            vals[i] = BigInteger.ZERO;
+        }
+
+        for (int i = 0; i <= 19; i++) {
+            vals[i] = BigInteger.valueOf(i);
+        }
+
+        vals[2] = BigInteger.ONE;
+
+        vals[20] = BigInteger.valueOf(20);
+        vals[21] = BigInteger.valueOf(30);
+        vals[22] = BigInteger.valueOf(40);
+        vals[23] = BigInteger.valueOf(50);
+        vals[24] = BigInteger.valueOf(60);
+        vals[25] = BigInteger.valueOf(70);
+        vals[26] = BigInteger.valueOf(80);
+        vals[27] = BigInteger.valueOf(90);
+
+        vals[28] = BigInteger.valueOf(100);
+        vals[29] = BigInteger.valueOf(200);
+        vals[30] = BigInteger.valueOf(300);
+        vals[31] = BigInteger.valueOf(400);
+        vals[32] = BigInteger.valueOf(500);
+        vals[33] = BigInteger.valueOf(600);
+        vals[34] = BigInteger.valueOf(700);
+        vals[35] = BigInteger.valueOf(800);
+        vals[36] = BigInteger.valueOf(900);
+
+        vals[37] = BigInteger.valueOf(1000);
+        vals[38] = BigInteger.valueOf(1000000);
+        vals[39] = BigInteger.valueOf(1000000000L);
+        vals[40] = BigInteger.valueOf(1000000000000L);
 
         StringBuilder out = new StringBuilder();
+
         String[] tokens = s.trim().split("\\s+");
 
-        long total = 0, part = 0;
+        BigInteger total = BigInteger.ZERO;
+        BigInteger part = BigInteger.ZERO;
+
         boolean pending = false;
 
         for (String t : tokens) {
@@ -625,31 +806,36 @@ public class MainActivity extends Activity {
 
             if (idx >= 0) {
 
-                int v = vals[idx];
+                BigInteger v = vals[idx];
+
                 pending = true;
 
-                if (v >= 1000) {
+                if (v.compareTo(BigInteger.valueOf(1000)) >= 0) {
 
-                    total += (part == 0 ? 1 : part) * v;
-                    part = 0;
+                    BigInteger base = part.equals(BigInteger.ZERO)
+                            ? BigInteger.ONE
+                            : part;
+
+                    total = total.add(base.multiply(v));
+                    part = BigInteger.ZERO;
 
                 } else {
 
-                    part += v;
+                    part = part.add(v);
                 }
 
             } else if (t.equals("و") && pending) {
 
-                // Keep connected number words together
+                // ادامه عدد فارسی
 
             } else {
 
                 if (pending) {
 
-                    out.append(total + part);
+                    out.append(total.add(part).toString());
 
-                    total = 0;
-                    part = 0;
+                    total = BigInteger.ZERO;
+                    part = BigInteger.ZERO;
                     pending = false;
                 }
 
@@ -658,7 +844,7 @@ public class MainActivity extends Activity {
         }
 
         if (pending) {
-            out.append(total + part);
+            out.append(total.add(part).toString());
         }
 
         return out.toString().replace(" ", "");
@@ -669,7 +855,7 @@ public class MainActivity extends Activity {
         String s;
         int i = 0;
 
-        MathContext mc = MathContext.DECIMAL64;
+        MathContext mc = MathContext.DECIMAL128;
 
         Parser(String s) {
             this.s = s.replace(" ", "");
@@ -707,10 +893,10 @@ public class MainActivity extends Activity {
             while (true) {
 
                 if (take('+')) {
-                    v = v.add(term(), mc);
+                    v = v.add(term());
 
                 } else if (take('−')) {
-                    v = v.subtract(term(), mc);
+                    v = v.subtract(term());
 
                 } else {
                     return v;
@@ -725,7 +911,7 @@ public class MainActivity extends Activity {
             while (true) {
 
                 if (take('×')) {
-                    v = v.multiply(power(), mc);
+                    v = v.multiply(power());
 
                 } else if (take('÷')) {
                     v = v.divide(power(), mc);
