@@ -4,7 +4,12 @@ package com.voicecalc;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -15,12 +20,16 @@ import android.widget.*;
 import com.oncillaai.tinyava.engine.TinyAvaSpeaker;
 import com.oncillaai.tinyava.engine.VoskSpeechRecognizer;
 
+import java.io.OutputStream;
 import java.math.*;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
 
     private static final int MIC_PERMISSION = 1001;
+    private static final int EXCEL_REQUEST = 2001;
 
     TextView display, status;
     Button sound, mic;
@@ -36,10 +45,14 @@ public class MainActivity extends Activity {
 
     TinyAvaSpeaker speaker;
     VoskSpeechRecognizer vosk;
+    CalculationHistory history;
+
+    // ---------------- SPEECH ----------------
 
     void initSpeech() {
 
         speaker = new TinyAvaSpeaker(this);
+        history = new CalculationHistory(this);
 
         vosk = new VoskSpeechRecognizer(
                 this,
@@ -117,13 +130,13 @@ public class MainActivity extends Activity {
                             }
 
                             status.setText(message);
+                            refresh();
                         });
                     }
                 }
         );
 
         status.setText("در حال آماده‌سازی مدل گفتار فارسی...");
-
         vosk.initialize();
     }
 
@@ -152,6 +165,49 @@ public class MainActivity extends Activity {
                 .trim();
     }
 
+    boolean startsWithOperator(String s) {
+
+        if (s == null) return false;
+
+        String t = s.trim();
+
+        return t.startsWith("+")
+                || t.startsWith("−")
+                || t.startsWith("×")
+                || t.startsWith("÷")
+                || t.startsWith("^");
+    }
+
+    void mergeSpokenExpression() {
+
+        String spoken = normalize(spokenBuffer.toString()).trim();
+
+        if (spoken.isEmpty()) return;
+
+        if (fresh) {
+
+            if (startsWithOperator(spoken)) {
+                expr = expr + spoken;
+            } else {
+                expr = spoken;
+            }
+
+        } else if (!expr.isEmpty() && startsWithOperator(spoken)) {
+
+            expr = expr + spoken;
+
+        } else if (!expr.isEmpty()) {
+
+            expr = expr + spoken;
+
+        } else {
+
+            expr = spoken;
+        }
+
+        fresh = false;
+    }
+
     void finishListeningAndCalculate() {
 
         if (!listening) return;
@@ -166,10 +222,7 @@ public class MainActivity extends Activity {
             mic.setText("🎙 محاسبه با صدا");
         }
 
-        expr = normalize(spokenBuffer.toString());
-
-        fresh = false;
-
+        mergeSpokenExpression();
         refresh();
 
         if (expr.isEmpty()) {
@@ -194,13 +247,13 @@ public class MainActivity extends Activity {
             mic.setText("🎙 محاسبه با صدا");
         }
 
-        expr = normalize(spokenBuffer.toString());
-
-        fresh = false;
+        mergeSpokenExpression();
 
         refresh();
         status.setText("شنیدن متوقف شد");
     }
+
+    // ---------------- NUMBER SPEECH ----------------
 
     static String numberWords(String n) {
 
@@ -299,6 +352,90 @@ public class MainActivity extends Activity {
         speaker.speak("نتیجه: " + numberWords(number));
     }
 
+    // ---------------- NUMBER DISPLAY ----------------
+
+    static String persianDigits(String s) {
+
+        StringBuilder out = new StringBuilder();
+
+        for (char c : s.toCharArray()) {
+
+            if (c >= '0' && c <= '9') {
+                out.append((char) ('۰' + c - '0'));
+            } else {
+                out.append(c);
+            }
+        }
+
+        return out.toString();
+    }
+
+    static String formatNumber(String number) {
+
+        if (number == null || number.isEmpty()) return "";
+
+        String value = number.replace(',', '.');
+
+        boolean negative = value.startsWith("-");
+
+        if (negative) {
+            value = value.substring(1);
+        }
+
+        String[] parts = value.split("\\.", 2);
+
+        String integer = parts[0];
+        StringBuilder grouped = new StringBuilder();
+
+        for (int i = 0; i < integer.length(); i++) {
+
+            if (i > 0 && (integer.length() - i) % 3 == 0) {
+                grouped.append('٬');
+            }
+
+            grouped.append(integer.charAt(i));
+        }
+
+        String result = grouped.toString();
+
+        if (parts.length > 1) {
+            result += "٫" + parts[1];
+        }
+
+        if (negative) {
+            result = "−" + result;
+        }
+
+        return persianDigits(result);
+    }
+
+    static String formatExpression(String expression) {
+
+        if (expression == null || expression.isEmpty()) return "";
+
+        Matcher matcher = Pattern.compile(
+                "\\d+(?:\\.\\d+)?"
+        ).matcher(expression);
+
+        StringBuffer result = new StringBuffer();
+
+        while (matcher.find()) {
+
+            String formatted = formatNumber(matcher.group());
+
+            matcher.appendReplacement(
+                    result,
+                    Matcher.quoteReplacement(formatted)
+            );
+        }
+
+        matcher.appendTail(result);
+
+        return result.toString();
+    }
+
+    // ---------------- LIFECYCLE ----------------
+
     @Override
     protected void onDestroy() {
 
@@ -327,6 +464,8 @@ public class MainActivity extends Activity {
 
         return d;
     }
+
+    // ---------------- ABOUT ----------------
 
     void showAbout() {
 
@@ -385,6 +524,179 @@ public class MainActivity extends Activity {
         );
     }
 
+    // ---------------- HISTORY ----------------
+
+    void showHistory() {
+
+        if (history == null) {
+            status.setText("تاریخچه هنوز آماده نیست");
+            return;
+        }
+
+        ArrayList<CalculationHistory.Entry> entries = history.getAll();
+
+        if (entries.isEmpty()) {
+
+            new AlertDialog.Builder(this)
+                    .setTitle("تاریخچه محاسبات")
+                    .setMessage("هنوز محاسبه‌ای ثبت نشده است.")
+                    .setPositiveButton("بستن", null)
+                    .show();
+
+            return;
+        }
+
+        StringBuilder text = new StringBuilder();
+
+        for (int i = entries.size() - 1; i >= 0; i--) {
+
+            CalculationHistory.Entry item = entries.get(i);
+
+            text.append("شماره ")
+                    .append(entries.size() - i)
+                    .append("\n");
+
+            text.append(item.date)
+                    .append("\n");
+
+            text.append(formatExpression(item.expression))
+                    .append(" = ")
+                    .append(formatExpression(item.result))
+                    .append("\n\n");
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("تاریخچه محاسبات")
+                .setMessage(text.toString())
+                .setPositiveButton("کپی همه", (d, w) -> copyHistory())
+                .setNegativeButton("بستن", null)
+                .create();
+
+        dialog.show();
+    }
+
+    void copyHistory() {
+
+        ArrayList<CalculationHistory.Entry> entries = history.getAll();
+
+        if (entries.isEmpty()) {
+            status.setText("تاریخچه خالی است");
+            return;
+        }
+
+        StringBuilder text = new StringBuilder();
+
+        for (int i = 0; i < entries.size(); i++) {
+
+            CalculationHistory.Entry item = entries.get(i);
+
+            text.append(i + 1)
+                    .append(". ")
+                    .append(item.date)
+                    .append("\n");
+
+            text.append(formatExpression(item.expression))
+                    .append(" = ")
+                    .append(formatExpression(item.result))
+                    .append("\n\n");
+        }
+
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+
+        clipboard.setPrimaryClip(
+                ClipData.newPlainText("VoiceCalc History", text.toString())
+        );
+
+        status.setText("تاریخچه در حافظه کپی شد");
+    }
+
+    // ---------------- EXCEL EXPORT ----------------
+
+    void exportExcel() {
+
+        if (history == null || history.getAll().isEmpty()) {
+
+            status.setText("تاریخچه‌ای برای خروجی گرفتن وجود ندارد");
+            return;
+        }
+
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+
+        intent.setType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+
+        intent.putExtra(
+                Intent.EXTRA_TITLE,
+                "VoiceCalc-History.xlsx"
+        );
+
+        startActivityForResult(intent, EXCEL_REQUEST);
+    }
+
+    @Override
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
+
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == EXCEL_REQUEST
+                && resultCode == RESULT_OK
+                && data != null
+                && data.getData() != null) {
+
+            saveExcelFile(data.getData());
+        }
+    }
+
+    void saveExcelFile(Uri uri) {
+
+        try {
+
+            OutputStream output = getContentResolver()
+                    .openOutputStream(uri);
+
+            if (output == null) {
+                throw new Exception("امکان ایجاد فایل وجود ندارد");
+            }
+
+            try {
+                ExcelExporter.write(output, history.getAll());
+                output.flush();
+            } finally {
+                output.close();
+            }
+
+            status.setText("فایل Excel با موفقیت ذخیره شد");
+
+            new AlertDialog.Builder(this)
+                    .setTitle("خروجی Excel")
+                    .setMessage("فایل تاریخچه با موفقیت ذخیره شد.")
+                    .setPositiveButton("باشه", null)
+                    .show();
+
+        } catch (Exception e) {
+
+            status.setText("خطا در ساخت فایل Excel");
+
+            new AlertDialog.Builder(this)
+                    .setTitle("خطا")
+                    .setMessage(
+                            "ذخیره فایل انجام نشد:\n" + e.getMessage()
+                    )
+                    .setPositiveButton("باشه", null)
+                    .show();
+        }
+    }
+
+    // ---------------- MAIN UI ----------------
+
     @Override
     public void onCreate(Bundle b) {
 
@@ -392,6 +704,8 @@ public class MainActivity extends Activity {
 
         getWindow().setStatusBarColor(0xff10283f);
         getWindow().setNavigationBarColor(0xff10283f);
+
+        history = new CalculationHistory(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(1);
@@ -472,6 +786,33 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(-1, dp(58))
         );
 
+        // History and Excel buttons
+
+        LinearLayout toolsRow = new LinearLayout(this);
+        toolsRow.setOrientation(LinearLayout.HORIZONTAL);
+        toolsRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        root.addView(
+                toolsRow,
+                new LinearLayout.LayoutParams(-1, dp(44))
+        );
+
+        Button historyButton = button("📋 تاریخچه", 0xff31536b);
+        historyButton.setTextSize(14);
+        historyButton.setOnClickListener(v -> showHistory());
+
+        Button excelButton = button("📊 خروجی Excel", 0xff087f8c);
+        excelButton.setTextSize(14);
+        excelButton.setOnClickListener(v -> exportExcel());
+
+        LinearLayout.LayoutParams toolParam =
+                new LinearLayout.LayoutParams(0, -1, 1);
+
+        toolParam.setMargins(dp(3), dp(3), dp(3), dp(3));
+
+        toolsRow.addView(historyButton, toolParam);
+        toolsRow.addView(excelButton, toolParam);
+
         String[][] keys = {
                 {"C","⌫","(",")"},
                 {"7","8","9","÷"},
@@ -548,8 +889,15 @@ public class MainActivity extends Activity {
     }
 
     void refresh() {
-        display.setText(expr.isEmpty() ? "0" : expr);
+
+        display.setText(
+                expr.isEmpty()
+                        ? "۰"
+                        : formatExpression(expr)
+        );
     }
+
+    // ---------------- KEYPAD ----------------
 
     void key(String k) {
 
@@ -584,7 +932,7 @@ public class MainActivity extends Activity {
 
         } else {
 
-            if (fresh && !"+−×÷".contains(k)) {
+            if (fresh && !"+−×÷^".contains(k)) {
                 expr = "";
             }
 
@@ -595,6 +943,8 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    // ---------------- CALCULATE ----------------
+
     void calculate() {
 
         try {
@@ -603,6 +953,8 @@ public class MainActivity extends Activity {
                 throw new IllegalArgumentException();
             }
 
+            String originalExpression = expr;
+
             Parser p = new Parser(expr);
             BigDecimal n = p.parse();
 
@@ -610,6 +962,13 @@ public class MainActivity extends Activity {
 
             fresh = true;
             status.setText("نتیجه");
+
+            if (history != null) {
+                history.add(
+                        originalExpression,
+                        expr
+                );
+            }
 
             speak(expr);
 
@@ -620,6 +979,8 @@ public class MainActivity extends Activity {
 
         refresh();
     }
+
+    // ---------------- MICROPHONE ----------------
 
     void listen() {
 
@@ -649,8 +1010,8 @@ public class MainActivity extends Activity {
         try {
 
             spokenBuffer.setLength(0);
-            expr = "";
-            fresh = false;
+
+            // نتیجه قبلی عمداً پاک نمی‌شود.
 
             refresh();
 
@@ -697,6 +1058,8 @@ public class MainActivity extends Activity {
             }
         }
     }
+
+    // ---------------- PERSIAN VOICE NORMALIZER ----------------
 
     static String normalize(String s) {
 
@@ -849,6 +1212,8 @@ public class MainActivity extends Activity {
 
         return out.toString().replace(" ", "");
     }
+
+    // ---------------- EXPRESSION PARSER ----------------
 
     static class Parser {
 
